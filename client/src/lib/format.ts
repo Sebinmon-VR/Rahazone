@@ -17,11 +17,14 @@ export const CURRENCIES: { code: string; name: string }[] = [
   { code: 'GBP', name: 'British pound' },
 ];
 
+/** Rupees are grouped the Indian way (12,34,567) everywhere in the app; other currencies in thousands. */
+export const numberLocale = () => (CURRENCY === 'INR' ? 'en-IN' : 'en');
+
 function fmt(v: number, opts: Intl.NumberFormatOptions) {
   try {
-    return new Intl.NumberFormat('en', { style: 'currency', currency: CURRENCY, currencyDisplay: 'code', ...opts }).format(v);
+    return new Intl.NumberFormat(opts.notation === 'compact' ? 'en' : numberLocale(), { style: 'currency', currency: CURRENCY, currencyDisplay: 'code', ...opts }).format(v);
   } catch {
-    return `${CURRENCY} ${new Intl.NumberFormat('en', opts).format(v)}`;
+    return `${CURRENCY} ${new Intl.NumberFormat(numberLocale(), opts).format(v)}`;
   }
 }
 
@@ -35,7 +38,7 @@ export const money = (n: number | null | undefined, opts: { compact?: boolean } 
 };
 
 export const num = (n: number | null | undefined, digits = 0) =>
-  new Intl.NumberFormat('en', { maximumFractionDigits: digits }).format(Number(n) || 0);
+  new Intl.NumberFormat(numberLocale(), { maximumFractionDigits: digits }).format(Number(n) || 0);
 
 /** Compact plain number for chart axes: 1.5K, 2M */
 export const compact = (n: number) =>

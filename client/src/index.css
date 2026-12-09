@@ -4,14 +4,18 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --color-brand-50: #eef4fd;
   --color-brand-100: #d9e6fa;
+  --color-brand-400: #5a9be6;
   --color-brand-500: #2a78d6;
   --color-brand-600: #1f63b8;
   --color-brand-700: #1a5199;
   --color-ink: #0f172a;
   --color-ink-2: #475569;
-  --color-ink-3: #94a3b8;
-  --color-line: #e2e8f0;
-  --color-surface: #f8fafc;
+  --color-ink-3: #7b8698;
+  --color-line: #e3e7ed;
+  --color-surface: #f4f6f9;
+  --color-nav: #0e1726;
+  --color-nav-hover: #18243a;
+  --color-nav-line: #1e2b42;
   --color-series-income: #2a78d6;
   --color-series-expense: #eb6834;
 }
@@ -21,23 +25,49 @@ body {
   @apply bg-surface text-ink antialiased;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11", "tnum";
 }
-* { scrollbar-width: thin; }
+* { scrollbar-width: thin; scrollbar-color: #c7ced9 transparent; }
 
+/* ----- Controls ----- */
 .input {
-  @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-3
-         focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 disabled:opacity-60 transition;
+  @apply w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-[13px] leading-5 text-ink placeholder:text-ink-3
+         focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500 disabled:opacity-60 transition;
 }
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition
+  @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] leading-5 font-medium transition
          disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap select-none;
 }
-.btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700 shadow-sm; }
+.btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700; }
 .btn-secondary { @apply btn bg-white text-ink border border-line hover:bg-slate-50; }
 .btn-ghost { @apply btn text-ink-2 hover:bg-slate-100 hover:text-ink; }
 .btn-danger { @apply btn bg-white text-red-600 border border-red-200 hover:bg-red-50; }
-.card { @apply rounded-xl border border-line bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]; }
-.tbl { @apply w-full text-sm; }
-.tbl th { @apply text-left text-xs font-medium uppercase tracking-wide text-ink-3 px-4 py-2.5 border-b border-line bg-slate-50/60; }
-.tbl td { @apply px-4 py-3 border-b border-line align-middle; }
-.tbl tbody tr:last-child td { @apply border-b-0; }
-.tbl tbody tr.clickable { @apply hover:bg-slate-50 cursor-pointer; }
+/* Square icon button for table rows */
+.btn-icon { @apply inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-3 transition hover:bg-slate-100 hover:text-ink; }
+
+.card { @apply rounded-lg border border-line bg-white; }
+
+/* ----- Tables: dense, hairline rows, headers that stay in view ----- */
+.tbl { @apply w-full border-separate border-spacing-0 text-[13px]; }
+.tbl th {
+  @apply sticky top-0 z-[1] bg-slate-50 px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-ink-3 border-b border-line whitespace-nowrap;
+}
+.tbl td { @apply px-3 py-2 border-b border-line align-middle; }
+.tbl tbody:last-of-type tr:last-child td { @apply border-b-0; }
+.tbl tbody tr.clickable { @apply cursor-pointer; }
+.tbl tbody tr.clickable:hover td { @apply bg-slate-50; }
+.tbl tfoot td { @apply sticky bottom-0 z-[1] bg-slate-50 px-3 py-2 font-semibold border-t border-line; }
+/* Money columns: right aligned in header and body alike */
+.tbl th.num, .tbl td.num, .tbl th.text-right { @apply text-right; }
+.tbl th.num, .tbl td.num { @apply whitespace-nowrap tabular-nums; }
+.tbl-dense td { @apply py-1.5; }
+
+/* A table that scrolls inside the screen instead of stretching the page.
+   --tbl-offset is the height taken by everything above and below the table. */
+.tbl-scroll { @apply overflow-auto; max-height: max(240px, calc(100vh - var(--tbl-offset, 190px))); }
+
+@media print {
+  html, body, #root { height: auto; }
+  body { @apply bg-white; }
+  .card { @apply border-0; }
+  .tbl-scroll { max-height: none !important; overflow: visible !important; }
+  .tbl th, .tbl td, .tbl tfoot td { position: static !important; @apply px-2 py-1; }
+}

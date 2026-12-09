@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { q } from '../db.js';
 import { requireAuth, requireAdmin, canAccessProject } from '../auth.js';
 import { deleteItem } from '../cascade.js';
+import { depositsHeld } from '../pnl.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -23,7 +24,7 @@ r.get('/:id', async (req, res) => {
   if (!item) return res.status(404).json({ error: 'Item not found' });
   if (!await canAccessProject(req.user, item.project_id)) return res.status(403).json({ error: 'No access to this item' });
 
-  const [project, contracts, contractDocs, documents, transactions, totals] = await Promise.all([
+  const [project, contracts, contractDocs, documents, transactions, totals, deposits] = await Promise.all([
     q.get('SELECT id, name, location FROM rz_projects WHERE id = ?', item.project_id),
     q.all('SELECT * FROM rz_contracts WHERE item_id = ? ORDER BY start_date DESC', id),
     q.all('SELECT * FROM rz_documents WHERE item_id = ? AND contract_id IS NOT NULL ORDER BY created_at DESC', id),
@@ -31,10 +32,12 @@ r.get('/:id', async (req, res) => {
     q.all('SELECT * FROM rz_transactions WHERE item_id = ? ORDER BY [date] DESC, id DESC', id),
     q.get(`SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount END),0) AS income,
                   COALESCE(SUM(CASE WHEN type='expense' THEN amount END),0) AS expense
-           FROM rz_transactions WHERE item_id = ?`, id),
+           FROM rz_transactions WHERE item_id = ? AND affects_pnl = 1`, id),
+    depositsHeld('item_id = ?', [id]),
   ]);
   const withDocs = contracts.map(c => ({ ...c, documents: contractDocs.filter(d => d.contract_id === c.id) }));
-  res.json({ ...item, project, contracts: withDocs, documents, transactions, income: totals.income, expense: totals.expense, net: totals.income - totals.expense });
+  res.json({ ...item, project, contracts: withDocs, documents, transactions,
+    income: totals.income, expense: totals.expense, net: totals.income - totals.expense, deposits_held: deposits });
 });
 
 r.put('/:id', requireAdmin, async (req, res) => {

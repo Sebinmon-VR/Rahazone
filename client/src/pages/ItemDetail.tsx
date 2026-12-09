@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Plus, Pencil, Trash2, Phone, Mail, IdCard, MapPin, Building2 } from 'lucide-react';
 import { api } from '../lib/api';
-import { useAuth } from '../lib/auth';
+import { useAuth, isStaff } from '../lib/auth';
 import type { ItemDetail as ID, Contract } from '../lib/types';
 import { money, date, num, daysUntil } from '../lib/format';
-import { Badge, Card, ConfirmButton, Empty, FormModal, PageHeader, Spinner, Stat, Tabs, ErrorBanner, type FieldDef } from '../components/ui';
+import { Badge, Card, ConfirmButton, Empty, FormModal, KpiStrip, PageHeader, Spinner, Tabs, ErrorBanner, type FieldDef } from '../components/ui';
 import { DocumentList } from '../components/Documents';
 import FeedbackThread from '../components/FeedbackThread';
-import { itemFields, TxModal } from './ProjectDetail';
+import { itemFields, TxModal, TxPanel, type TxFilter } from './ProjectDetail';
 
 type Tab = 'contract' | 'history' | 'transactions' | 'documents' | 'feedback';
 
@@ -39,6 +39,8 @@ export default function ItemDetail() {
   const [tab, setTab] = useState<Tab>('contract');
   const [modal, setModal] = useState<null | 'edit' | 'contract' | 'tx'>(null);
   const [editContract, setEditContract] = useState<Contract | null>(null);
+  const [txFilter, setTxFilter] = useState<TxFilter>('all');
+  const [txSearch, setTxSearch] = useState('');
 
   const load = useCallback(() => api<ID>(`/items/${id}`).then(setIt).catch(e => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
@@ -47,6 +49,8 @@ export default function ItemDetail() {
   if (!it) return <Spinner />;
   const active = it.contracts.find(c => c.status === 'active') || null;
   const history = it.contracts.filter(c => c.status !== 'active');
+  /** Opens the entries behind a figure. */
+  const openTx = (filter: TxFilter) => { setTxFilter(filter); setTxSearch(''); setTab('transactions'); };
 
   return (
     <div>
@@ -64,11 +68,14 @@ export default function ItemDetail() {
           <ConfirmButton message={`Delete "${it.name}" and its contracts, documents and feedback?`} onConfirm={async () => { await api(`/items/${it.id}`, { method: 'DELETE' }); navigate(`/projects/${it.project_id}`); }}><Trash2 className="h-4 w-4" />Delete</ConfirmButton>
         </>} />
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 mb-6">
-        <Stat label="Net from this unit" value={money(it.net)} tone={it.net >= 0 ? 'pos' : 'neg'} />
-        <Stat label="Income" value={money(it.income)} />
-        <Stat label="Expenses" value={money(it.expense)} />
-        <Stat label="Current rent" value={active ? money(active.monthly_rent) : '—'} hint={active ? `${active.tenant_name}` : 'No active tenant'} />
+      <div className="mb-3">
+        <KpiStrip items={[
+          { label: 'Net from this unit', value: money(it.net), tone: it.net >= 0 ? 'pos' : 'neg', hint: 'All time', onClick: () => openTx('all') },
+          { label: 'Income', value: money(it.income), hint: 'All time', onClick: () => openTx('income') },
+          { label: 'Expenses', value: money(it.expense), hint: 'All time', onClick: () => openTx('expense') },
+          { label: 'Deposit held', value: money(it.deposits_held), hint: 'Not part of profit', onClick: () => openTx('held') },
+          { label: 'Current rent', value: active ? money(active.monthly_rent) : money(it.expected_rent), hint: active ? active.tenant_name : 'Expected (no contract)', onClick: () => setTab('contract') },
+        ]} />
       </div>
 
       <Tabs value={tab} onChange={setTab} tabs={[
@@ -86,30 +93,19 @@ export default function ItemDetail() {
 
       {tab === 'history' && (
         history.length === 0 ? <Card><Empty title="No past contracts" /></Card> : (
-          <div className="space-y-4">{history.map(c => <ContractCard key={c.id} c={c} isAdmin={isAdmin} onEdit={() => { setEditContract(c); setModal('contract'); }} onChange={load} />)}</div>
+          <div className="space-y-3">{history.map(c => <ContractCard key={c.id} c={c} isAdmin={isAdmin} onEdit={() => { setEditContract(c); setModal('contract'); }} onChange={load} />)}</div>
         )
       )}
 
       {tab === 'transactions' && (
-        <Card padded={false} title="Transactions for this unit" actions={isAdmin && <button className="btn-primary" onClick={() => setModal('tx')}><Plus className="h-4 w-4" />Add entry</button>}>
-          {it.transactions.length === 0 ? <Empty title="No transactions" /> : (
-            <div className="overflow-x-auto"><table className="tbl">
-              <thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Description</th><th className="text-right">Amount</th></tr></thead>
-              <tbody>{it.transactions.map(t => (
-                <tr key={t.id}>
-                  <td className="whitespace-nowrap">{date(t.date)}</td><td><Badge tone={t.type}>{t.type}</Badge></td><td className="capitalize">{t.category}</td>
-                  <td className="text-ink-2">{t.description}</td>
-                  <td className={`text-right font-medium whitespace-nowrap ${t.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>{t.type === 'income' ? '+' : '−'}{money(t.amount)}</td>
-                </tr>))}</tbody>
-            </table></div>
-          )}
-        </Card>
+        <TxPanel txs={it.transactions} title="Transactions for this unit" filter={txFilter} onFilter={setTxFilter} search={txSearch} onSearch={setTxSearch} offset={322}
+          add={isStaff(user) && <button className="btn-primary" onClick={() => setModal('tx')}><Plus className="h-4 w-4" />Add entry</button>} />
       )}
 
       {tab === 'documents' && <Card title="Unit documents"><DocumentList docs={it.documents} scope={{ item_id: it.id }} onChange={load} /></Card>}
       {tab === 'feedback' && <FeedbackThread itemId={it.id} />}
 
-      {it.notes && <Card className="mt-6" title="Notes"><p className="text-sm text-ink-2 whitespace-pre-wrap">{it.notes}</p></Card>}
+      {it.notes && tab === 'contract' && <Card className="mt-3" title="Notes"><p className="text-sm text-ink-2 whitespace-pre-wrap">{it.notes}</p></Card>}
 
       {modal === 'edit' && (
         <FormModal title="Edit unit" fields={itemFields} wide initial={{ ...it }} onClose={() => setModal(null)}

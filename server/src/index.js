@@ -15,6 +15,9 @@ import contractRoutes from './routes/contracts.js';
 import documentRoutes from './routes/documents.js';
 import feedbackRoutes from './routes/feedback.js';
 import settingsRoutes from './routes/settings.js';
+import distributionRoutes from './routes/distributions.js';
+import accountRoutes from './routes/accounts.js';
+import { ensureAccounts } from './ledger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -32,6 +35,8 @@ app.use('/api/contracts', contractRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/distributions', distributionRoutes);
+app.use('/api/accounts', accountRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
 // Serve the built client in production (client/dist)
@@ -63,6 +68,7 @@ try {
   await initDb();
   console.log(`Document storage: ${await initStorage()}`);
   await bootstrapAdmin();
+  await ensureAccounts();
   app.listen(PORT, () => console.log(`Rahazone API listening on http://localhost:${PORT}`));
 } catch (err) {
   console.error('Failed to start:', err.message);

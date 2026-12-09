@@ -25,9 +25,18 @@ export function requireAdmin(req, res, next) {
   next();
 }
 
-/** True if the user is an admin or holds a share in the project. */
+/** Admins and accountants see every project with whole-project figures; shareholders see their own share. */
+export const isStaff = (user) => user?.role === 'admin' || user?.role === 'accountant';
+
+/** Bookkeeping (transactions, profit payments, the accounts module) is open to admins and accountants. */
+export function requireFinance(req, res, next) {
+  if (!isStaff(req.user)) return res.status(403).json({ error: 'Accountant or admin access required' });
+  next();
+}
+
+/** True if the user is an admin or accountant, or holds a share in the project. */
 export async function canAccessProject(user, projectId) {
-  if (user.role === 'admin') return true;
+  if (isStaff(user)) return true;
   const row = await q.get('SELECT 1 AS ok FROM rz_project_shares WHERE project_id = ? AND user_id = ?', projectId, user.id);
   return !!row;
 }

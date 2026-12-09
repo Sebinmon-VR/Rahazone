@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, MapPin } from 'lucide-react';
 import { api } from '../lib/api';
-import { useAuth } from '../lib/auth';
+import { useAuth, isStaff } from '../lib/auth';
 import type { Project } from '../lib/types';
 import { money, pct } from '../lib/format';
 import { Badge, Empty, FormModal, PageHeader, Spinner, ErrorBanner, type FieldDef } from '../components/ui';
@@ -24,14 +24,15 @@ export default function Projects() {
   const [list, setList] = useState<Project[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [create, setCreate] = useState(false);
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = isStaff(user); // whole-project figures
+  const canManage = user?.role === 'admin';
   const load = () => api<Project[]>('/projects').then(setList).catch(e => setError(e.message));
   useEffect(() => { load(); }, []);
 
   return (
     <div>
       <PageHeader title="Projects" subtitle={isAdmin ? 'All properties in the portfolio.' : 'Projects you hold shares in.'}
-        actions={isAdmin && <button className="btn-primary" onClick={() => setCreate(true)}><Plus className="h-4 w-4" />New project</button>} />
+        actions={canManage && <button className="btn-primary" onClick={() => setCreate(true)}><Plus className="h-4 w-4" />New project</button>} />
       <ErrorBanner message={error} />
       {!list ? <Spinner /> : list.length === 0 ? (
         <div className="card"><Empty title="No projects" hint={isAdmin ? 'Create a project, then add units, shareholders and transactions.' : 'Ask the administrator to assign you shares.'} /></div>

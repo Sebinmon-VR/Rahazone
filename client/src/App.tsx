@@ -1,5 +1,5 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
-import { AuthProvider, useAuth } from './lib/auth';
+import { AuthProvider, useAuth, isStaff } from './lib/auth';
 import { Spinner } from './components/ui';
 import Layout from './components/Layout';
 import Login from './pages/Login';
@@ -11,12 +11,15 @@ import Contracts from './pages/Contracts';
 import FeedbackPage from './pages/Feedback';
 import Users from './pages/Users';
 import Settings from './pages/Settings';
+import Distributions from './pages/Distributions';
+import Accounts from './pages/accounts/Accounts';
 
-function Protected({ admin }: { admin?: boolean }) {
+function Protected({ admin, staff }: { admin?: boolean; staff?: boolean }) {
   const { user, loading } = useAuth();
   if (loading) return <Spinner className="h-screen" />;
   if (!user) return <Navigate to="/login" replace />;
   if (admin && user.role !== 'admin') return <Navigate to="/" replace />;
+  if (staff && !isStaff(user)) return <Navigate to="/" replace />;
   return <Outlet />;
 }
 
@@ -33,7 +36,11 @@ export default function App() {
               <Route path="projects/:id" element={<ProjectDetail />} />
               <Route path="items/:id" element={<ItemDetail />} />
               <Route path="feedback" element={<FeedbackPage />} />
+              <Route path="distributions" element={<Distributions />} />
               <Route path="settings" element={<Settings />} />
+              <Route element={<Protected staff />}>
+                <Route path="accounts/:tab?" element={<Accounts />} />
+              </Route>
               <Route element={<Protected admin />}>
                 <Route path="contracts" element={<Contracts />} />
                 <Route path="users" element={<Users />} />

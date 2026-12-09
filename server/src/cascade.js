@@ -15,6 +15,8 @@ export async function deleteProject(id) {
     await t.run('DELETE FROM rz_documents WHERE project_id = ?', id);
     await t.run('DELETE FROM rz_feedback WHERE project_id = ?', id);
     await t.run('DELETE FROM rz_transactions WHERE project_id = ?', id);
+    await t.run('UPDATE rz_distributions SET project_id = NULL WHERE project_id = ?', id); // payments stay on the shareholder's record
+    await t.run('UPDATE rz_journal_lines SET project_id = NULL WHERE project_id = ?', id); // vouchers stay in the books, untagged
     await t.run('DELETE FROM rz_projects WHERE id = ?', id); // cascades shares, items, contracts
   });
   await deleteFiles(names(files));

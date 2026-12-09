@@ -115,6 +115,7 @@ export async function tx(fn) {
  * Schema. SQL Server forbids multiple cascade paths to one table, so only the
  * single-path relations cascade (project→shares/items→contracts, user→shares/feedback).
  * transactions, documents and feedback are cleaned up explicitly in cascade.js.
+ * Statements here must not reference a column added earlier in the same batch.
  */
 const SCHEMA = `
 IF OBJECT_ID('rz_users','U') IS NULL
@@ -123,10 +124,18 @@ CREATE TABLE rz_users (
   name NVARCHAR(200) NOT NULL,
   email NVARCHAR(320) NOT NULL UNIQUE,
   password_hash NVARCHAR(200) NOT NULL,
-  role NVARCHAR(10) NOT NULL CHECK (role IN ('admin','user')),
+  role NVARCHAR(10) NOT NULL CONSTRAINT ck_rz_users_role CHECK (role IN ('admin','user','accountant')),
   phone NVARCHAR(50) NULL,
   created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
 );
+
+-- Databases created before the accountant role existed still carry the old two-role check.
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('rz_users') AND definition LIKE '%role%' AND definition NOT LIKE '%accountant%')
+BEGIN
+  DECLARE @ck SYSNAME = (SELECT TOP 1 name FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('rz_users') AND definition LIKE '%role%' AND definition NOT LIKE '%accountant%');
+  EXEC('ALTER TABLE rz_users DROP CONSTRAINT [' + @ck + ']');
+  EXEC('ALTER TABLE rz_users ADD CONSTRAINT ck_rz_users_role CHECK (role IN (''admin'',''user'',''accountant''))');
+END
 
 IF OBJECT_ID('rz_projects','U') IS NULL
 CREATE TABLE rz_projects (
@@ -148,6 +157,18 @@ CREATE TABLE rz_project_shares (
   share_percent DECIMAL(7,4) NOT NULL CHECK (share_percent > 0 AND share_percent <= 100),
   invested_amount DECIMAL(18,2) NOT NULL DEFAULT 0,
   CONSTRAINT uq_rz_project_shares UNIQUE (project_id, user_id)
+);
+
+-- Shares change over time; profit is attributed month by month using the share in force then.
+-- rz_project_shares holds the current share (used for access); this table holds every change.
+IF OBJECT_ID('rz_share_history','U') IS NULL
+CREATE TABLE rz_share_history (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  project_id INT NOT NULL REFERENCES rz_projects(id) ON DELETE CASCADE,
+  user_id INT NOT NULL REFERENCES rz_users(id) ON DELETE CASCADE,
+  share_percent DECIMAL(7,4) NOT NULL CHECK (share_percent >= 0 AND share_percent <= 100),
+  effective_from NVARCHAR(10) NOT NULL,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
 );
 
 IF OBJECT_ID('rz_items','U') IS NULL
@@ -195,8 +216,75 @@ CREATE TABLE rz_transactions (
   amount DECIMAL(18,2) NOT NULL,
   [date] NVARCHAR(10) NOT NULL,
   description NVARCHAR(1000) NULL,
+  affects_pnl BIT NOT NULL DEFAULT 1,
   created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
 );
+-- Security deposits, refunds and transfers are recorded but kept out of profit (affects_pnl = 0).
+IF COL_LENGTH('rz_transactions', 'affects_pnl') IS NULL
+  ALTER TABLE rz_transactions ADD affects_pnl BIT NOT NULL DEFAULT 1;
+
+IF OBJECT_ID('rz_distributions','U') IS NULL
+CREATE TABLE rz_distributions (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES rz_users(id) ON DELETE CASCADE,
+  project_id INT NULL REFERENCES rz_projects(id),
+  amount DECIMAL(18,2) NOT NULL,
+  [date] NVARCHAR(10) NOT NULL,
+  mode NVARCHAR(50) NULL,
+  notes NVARCHAR(1000) NULL,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+
+-- ----- Accounts module (double entry) -----
+-- The general ledger is not stored as a copy: it is derived on the fly from rz_transactions,
+-- rz_distributions and the manual vouchers below (see ledger.js), so the books can never drift
+-- from the project figures.
+IF OBJECT_ID('rz_accounts','U') IS NULL
+CREATE TABLE rz_accounts (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  code NVARCHAR(20) NULL,
+  name NVARCHAR(200) NOT NULL,
+  type NVARCHAR(10) NOT NULL CHECK (type IN ('asset','liability','equity','income','expense')),
+  subtype NVARCHAR(30) NOT NULL,
+  system_key NVARCHAR(30) NULL,
+  description NVARCHAR(500) NULL,
+  is_active BIT NOT NULL DEFAULT 1,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+  CONSTRAINT uq_rz_accounts_type_name UNIQUE (type, name)
+);
+
+IF OBJECT_ID('rz_journal_entries','U') IS NULL
+CREATE TABLE rz_journal_entries (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  voucher_type NVARCHAR(10) NOT NULL CHECK (voucher_type IN ('journal','receipt','payment','contra','opening')),
+  seq INT NOT NULL,
+  entry_no NVARCHAR(20) NOT NULL,
+  [date] NVARCHAR(10) NOT NULL,
+  reference NVARCHAR(100) NULL,
+  narration NVARCHAR(1000) NULL,
+  created_by INT NULL REFERENCES rz_users(id) ON DELETE SET NULL,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+  updated_at DATETIME2 NULL
+);
+
+IF OBJECT_ID('rz_journal_lines','U') IS NULL
+CREATE TABLE rz_journal_lines (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  entry_id INT NOT NULL REFERENCES rz_journal_entries(id) ON DELETE CASCADE,
+  line_no INT NOT NULL,
+  account_id INT NOT NULL REFERENCES rz_accounts(id),
+  project_id INT NULL CONSTRAINT fk_rz_journal_lines_project REFERENCES rz_projects(id),
+  debit DECIMAL(18,2) NOT NULL DEFAULT 0,
+  credit DECIMAL(18,2) NOT NULL DEFAULT 0,
+  description NVARCHAR(500) NULL
+);
+
+-- Cash or bank account a receipt went into / a payment came out of. NULL = not recorded
+-- (posted to the "Cash & Bank - Unallocated" account).
+IF COL_LENGTH('rz_transactions', 'account_id') IS NULL
+  ALTER TABLE rz_transactions ADD account_id INT NULL REFERENCES rz_accounts(id);
+IF COL_LENGTH('rz_distributions', 'account_id') IS NULL
+  ALTER TABLE rz_distributions ADD account_id INT NULL REFERENCES rz_accounts(id);
 
 IF OBJECT_ID('rz_documents','U') IS NULL
 CREATE TABLE rz_documents (
@@ -240,4 +328,9 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_transactions_tx_ite
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_project_shares_shares_user' AND object_id = OBJECT_ID('rz_project_shares')) CREATE INDEX ix_rz_project_shares_shares_user ON rz_project_shares(user_id);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_documents_docs_project' AND object_id = OBJECT_ID('rz_documents')) CREATE INDEX ix_rz_documents_docs_project ON rz_documents(project_id);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_feedback_feedback_project' AND object_id = OBJECT_ID('rz_feedback')) CREATE INDEX ix_rz_feedback_feedback_project ON rz_feedback(project_id);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_distributions_user' AND object_id = OBJECT_ID('rz_distributions')) CREATE INDEX ix_rz_distributions_user ON rz_distributions(user_id, [date]);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_journal_entries_date' AND object_id = OBJECT_ID('rz_journal_entries')) CREATE INDEX ix_rz_journal_entries_date ON rz_journal_entries([date]);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_journal_lines_entry' AND object_id = OBJECT_ID('rz_journal_lines')) CREATE INDEX ix_rz_journal_lines_entry ON rz_journal_lines(entry_id);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_journal_lines_account' AND object_id = OBJECT_ID('rz_journal_lines')) CREATE INDEX ix_rz_journal_lines_account ON rz_journal_lines(account_id);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_rz_share_history_pu' AND object_id = OBJECT_ID('rz_share_history')) CREATE INDEX ix_rz_share_history_pu ON rz_share_history(project_id, user_id, effective_from);
 `;

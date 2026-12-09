@@ -52,3 +52,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 export const useAuth = () => useContext(Ctx);
+
+/** Admins and accountants see every project and do the bookkeeping; shareholders see their own share. */
+export const isStaff = (user: User | null | undefined) => user?.role === 'admin' || user?.role === 'accountant';
