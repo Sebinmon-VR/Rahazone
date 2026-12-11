@@ -18,9 +18,24 @@ function Protected({ admin, staff }: { admin?: boolean; staff?: boolean }) {
   const { user, loading } = useAuth();
   if (loading) return <Spinner className="h-screen" />;
   if (!user) return <Navigate to="/login" replace />;
+  if (user.role === 'tenant') return <TenantNotice />;
   if (admin && user.role !== 'admin') return <Navigate to="/" replace />;
   if (staff && !isStaff(user)) return <Navigate to="/" replace />;
   return <Outlet />;
+}
+
+/** Tenants use the phone app; the website is for shareholders and staff. */
+function TenantNotice() {
+  const { logout } = useAuth();
+  return (
+    <div className="grid min-h-screen place-items-center p-6">
+      <div className="max-w-sm text-center">
+        <h1 className="text-xl font-semibold">Please use the Rahazone app</h1>
+        <p className="mt-2 text-sm text-ink-2">Your rent, payments and lease papers are in the Rahazone app on your phone. Sign in there with this same email and password.</p>
+        <button className="btn-secondary mt-5" onClick={logout}>Sign out</button>
+      </div>
+    </div>
+  );
 }
 
 export default function App() {

@@ -6,7 +6,7 @@ import { requireAuth, requireAdmin, requireFinance } from '../auth.js';
 const r = Router();
 r.use(requireAuth);
 
-const ROLES = ['admin', 'user', 'accountant'];
+const ROLES = ['admin', 'user', 'accountant', 'tenant'];
 
 const SAFE = 'id, name, email, role, phone, created_at';
 

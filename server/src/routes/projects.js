@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { q, tx } from '../db.js';
-import { requireAuth, requireAdmin, requireFinance, isStaff, canAccessProject } from '../auth.js';
-import { projectPnl, earnedByUser, recordShareChange } from '../pnl.js';
+import { requireAuth, requireAdmin, requireFinance, isStaff, canAccessProject, tenantHas } from '../auth.js';
+import { projectPnl, earnedByUser, recordShareChange, shareTotals } from '../pnl.js';
 import { deleteProject } from '../cascade.js';
 import { lockError, moneyAccountId } from '../ledger.js';
+import { deleteFiles } from '../storage.js';
+import { withImage, storeImage, sendImage, unitPicture } from '../images.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -19,16 +21,23 @@ async function projectSummary(p, user) {
            FROM rz_items WHERE project_id = ?`, p.id),
     projectPnl(p.id, { userId: isStaff(user) ? undefined : user.id }),
     shareFor(user, p.id),
-    q.get('SELECT COUNT(*) AS c, COALESCE(SUM(share_percent),0) AS allocated FROM rz_project_shares WHERE project_id = ?', p.id),
+    shareTotals(p.id),
   ]);
+  // The stored file name stays on the server; clients get a link that changes whenever the
+  // photograph does, so they can keep a copy for as long as they like.
+  const { image_file, ...fields } = p;
   const base = {
-    ...p,
+    ...fields,
+    image_url: image_file ? `/api/projects/${p.id}/image?v=${encodeURIComponent(image_file)}` : null,
     item_count: counts.item_count,
     rented_count: counts.rented_count || 0,
     income: pnl.income, expense: pnl.expense, net: pnl.net,
-    shareholder_count: shareholders.c,
-    allocated_percent: shareholders.allocated,
   };
+  // How many others hold shares, and how much is allocated, is for admins and accountants only.
+  if (isStaff(user)) {
+    base.shareholder_count = shareholders.c;
+    base.allocated_percent = shareholders.allocated;
+  }
   if (share) {
     base.share_percent = share.share_percent;
     base.invested_amount = share.invested_amount;
@@ -54,9 +63,26 @@ r.get('/', async (req, res) => {
 
 // Portfolio-wide summary for the current user
 r.get('/portfolio', async (req, res) => {
-  const projects = await visibleProjects(req.user);
-  const summaries = await Promise.all(projects.map(p => projectSummary(p, req.user)));
   const isAdmin = isStaff(req.user); // whole-portfolio view
+  const pnlFor = (p) => projectPnl(p.id, { userId: isAdmin ? undefined : req.user.id });
+  // Everything is asked for at once: each database round trip is slow, so none of them wait on another.
+  const [{ summaries, pnls }, feedbackCount, expiring] = await Promise.all([
+    visibleProjects(req.user).then(async projects => {
+      const [summaries, pnls] = await Promise.all([
+        Promise.all(projects.map(p => projectSummary(p, req.user))),
+        Promise.all(projects.map(pnlFor)),
+      ]);
+      return { summaries, pnls };
+    }),
+    (req.user.role === 'admin'
+      ? q.get('SELECT COUNT(*) AS c FROM rz_feedback WHERE admin_reply IS NULL')
+      : q.get('SELECT COUNT(*) AS c FROM rz_feedback WHERE user_id = ?', req.user.id)).then(row => row.c),
+    isAdmin ? q.all(`
+      SELECT TOP 10 c.id, c.tenant_name, c.end_date, i.name AS item_name, p.name AS project_name, p.id AS project_id, i.id AS item_id
+      FROM rz_contracts c JOIN rz_items i ON i.id = c.item_id JOIN rz_projects p ON p.id = i.project_id
+      WHERE c.status = 'active' AND c.end_date <= CONVERT(NVARCHAR(10), DATEADD(day, 60, GETUTCDATE()), 23)
+      ORDER BY c.end_date`) : [],
+  ]);
   const totals = summaries.reduce((acc, p) => {
     acc.income += isAdmin ? p.income : p.my_income;
     acc.expense += isAdmin ? p.expense : p.my_expense;
@@ -69,8 +95,8 @@ r.get('/portfolio', async (req, res) => {
 
   // Monthly trend across all projects (share-weighted for users)
   const monthlyMap = new Map();
-  for (const p of summaries) {
-    for (const m of (await projectPnl(p.id, { userId: isAdmin ? undefined : req.user.id })).monthly) {
+  for (const pnl of pnls) {
+    for (const m of pnl.monthly) {
       const cur = monthlyMap.get(m.month) || { month: m.month, income: 0, expense: 0, net: 0 };
       cur.income += isAdmin ? m.income : m.my_income;
       cur.expense += isAdmin ? m.expense : m.my_expense;
@@ -79,16 +105,6 @@ r.get('/portfolio', async (req, res) => {
     }
   }
   const monthly = [...monthlyMap.values()].sort((a, b) => a.month.localeCompare(b.month));
-
-  const feedbackCount = req.user.role === 'admin'
-    ? (await q.get('SELECT COUNT(*) AS c FROM rz_feedback WHERE admin_reply IS NULL')).c
-    : (await q.get('SELECT COUNT(*) AS c FROM rz_feedback WHERE user_id = ?', req.user.id)).c;
-
-  const expiring = isAdmin ? await q.all(`
-    SELECT TOP 10 c.id, c.tenant_name, c.end_date, i.name AS item_name, p.name AS project_name, p.id AS project_id, i.id AS item_id
-    FROM rz_contracts c JOIN rz_items i ON i.id = c.item_id JOIN rz_projects p ON p.id = i.project_id
-    WHERE c.status = 'active' AND c.end_date <= CONVERT(NVARCHAR(10), DATEADD(day, 60, GETUTCDATE()), 23)
-    ORDER BY c.end_date`) : [];
 
   res.json({ totals, monthly, projects: summaries, project_count: summaries.length, feedback_count: feedbackCount, expiring_contracts: expiring });
 });
@@ -104,11 +120,18 @@ r.post('/', requireAdmin, async (req, res) => {
 
 r.get('/:id', async (req, res) => {
   const id = Number(req.params.id);
-  const p = await q.get('SELECT * FROM rz_projects WHERE id = ?', id);
+  const [p, allowed] = await Promise.all([
+    q.get('SELECT * FROM rz_projects WHERE id = ?', id),
+    canAccessProject(req.user, id),
+  ]);
   if (!p) return res.status(404).json({ error: 'Project not found' });
-  if (!await canAccessProject(req.user, id)) return res.status(403).json({ error: 'No access to this project' });
+  if (!allowed) return res.status(403).json({ error: 'No access to this project' });
 
   const isAdmin = isStaff(req.user);
+  // A shareholder sees only their own holding: other people's names, shares, investments and
+  // earnings never leave the server. Admins and accountants see everyone.
+  const own = isAdmin ? '' : ' AND s.user_id = ?';
+  const ownArgs = isAdmin ? [] : [req.user.id];
   const [items, shareholders, documents, pnl, earned, shareHistory, summary] = await Promise.all([
     q.all(`
       SELECT i.*, c.id AS contract_id, c.tenant_name, c.business_name, c.monthly_rent, c.end_date AS contract_end
@@ -117,20 +140,52 @@ r.get('/:id', async (req, res) => {
       WHERE i.project_id = ? ORDER BY i.floor, i.name`, id),
     q.all(`
       SELECT s.id, s.user_id, s.share_percent, s.invested_amount, u.name, u.email
-      FROM rz_project_shares s JOIN rz_users u ON u.id = s.user_id WHERE s.project_id = ? ORDER BY s.share_percent DESC`, id),
+      FROM rz_project_shares s JOIN rz_users u ON u.id = s.user_id
+      WHERE s.project_id = ?${own} ORDER BY s.share_percent DESC`, id, ...ownArgs),
     q.all('SELECT * FROM rz_documents WHERE project_id = ? AND item_id IS NULL AND contract_id IS NULL ORDER BY created_at DESC', id),
     projectPnl(id, { from: req.query.from, to: req.query.to, userId: isAdmin ? undefined : req.user.id }),
     earnedByUser(id),
-    q.all(`SELECT h.id, h.user_id, u.name, h.share_percent, h.effective_from
-           FROM rz_share_history h JOIN rz_users u ON u.id = h.user_id
-           WHERE h.project_id = ? ORDER BY h.effective_from DESC, h.id DESC`, id),
+    q.all(`SELECT s.id, s.user_id, u.name, s.share_percent, s.effective_from
+           FROM rz_share_history s JOIN rz_users u ON u.id = s.user_id
+           WHERE s.project_id = ?${own} ORDER BY s.effective_from DESC, s.id DESC`, id, ...ownArgs),
     projectSummary(p, req.user),
   ]);
   const withEarned = shareholders.map(s => ({
     ...s, email: isAdmin ? s.email : undefined,
     earned: earned.find(e => e.user_id === s.user_id)?.earned ?? 0,
   }));
-  res.json({ ...summary, items, shareholders: withEarned, documents, pnl, share_history: shareHistory });
+  res.json({ ...summary, items: items.map(unitPicture), shareholders: withEarned, documents, pnl, share_history: shareHistory });
+});
+
+// ----- Photograph -----
+r.get('/:id/image', async (req, res) => {
+  const id = Number(req.params.id);
+  const [p, allowed] = await Promise.all([
+    q.get('SELECT image_file FROM rz_projects WHERE id = ?', id),
+    canAccessProject(req.user, id),
+  ]);
+  // A tenant may see the photograph of the building their unit is in, and nothing else about it.
+  if (!allowed && !await tenantHas(req.user, { projectId: id })) return res.status(403).json({ error: 'No access to this project' });
+  await sendImage(res, p?.image_file);
+});
+
+r.post('/:id/image', requireAdmin, withImage(async (req, res) => {
+  const id = Number(req.params.id);
+  const p = await q.get('SELECT image_file FROM rz_projects WHERE id = ?', id);
+  if (!p) return res.status(404).json({ error: 'Project not found' });
+  const fileName = await storeImage(`project-${id}`, req.file);
+  await q.run('UPDATE rz_projects SET image_file = ? WHERE id = ?', fileName, id);
+  if (p.image_file) await deleteFiles([p.image_file]);
+  res.status(201).json({ image_url: `/api/projects/${id}/image?v=${encodeURIComponent(fileName)}` });
+}));
+
+r.delete('/:id/image', requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  const p = await q.get('SELECT image_file FROM rz_projects WHERE id = ?', id);
+  if (!p) return res.status(404).json({ error: 'Project not found' });
+  await q.run('UPDATE rz_projects SET image_file = NULL WHERE id = ?', id);
+  if (p.image_file) await deleteFiles([p.image_file]);
+  res.json({ ok: true });
 });
 
 r.put('/:id', requireAdmin, async (req, res) => {

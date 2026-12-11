@@ -32,6 +32,22 @@ export async function api<T = unknown>(path: string, opts: Options = {}): Promis
   return data as T;
 }
 
+/** An <img> cannot send the sign-in header, so the token rides on the link. */
+export function imageUrl(url: string | null | undefined) {
+  return url ? `${url}&token=${encodeURIComponent(getToken() || '')}` : null;
+}
+
+/** Shrinks a photograph in the browser so a phone-camera original does not travel or get stored whole. */
+export async function shrinkImage(file: File, max = 1600): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('Could not read the picture'))), 'image/jpeg', 0.85));
+}
+
 export function documentUrl(id: number, inline = false) {
   return `/api/documents/${id}/download?token=${encodeURIComponent(getToken() || '')}${inline ? '&inline=1' : ''}`;
 }

@@ -104,6 +104,9 @@ export default function Layout() {
           <div className="mx-auto w-full max-w-[1440px] px-4 py-4 sm:px-6 print:max-w-none print:p-0">
             <Outlet />
           </div>
+          <p className="px-4 pb-4 pt-2 text-center text-xs text-ink-2 print:hidden">
+          Developed by Hamdaz Technologies · <a className="font-medium hover:underline" href="https://hamdaz.com" target="_blank" rel="noreferrer">hamdaz.com</a>
+        </p>
         </main>
       </div>
     </div>

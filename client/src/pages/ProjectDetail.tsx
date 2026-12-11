@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Pencil, Trash2, MapPin, Users } from 'lucide-react';
-import { api } from '../lib/api';
+import { ArrowLeft, Plus, Pencil, Trash2, MapPin, Users, ImagePlus } from 'lucide-react';
+import { api, imageUrl, shrinkImage } from '../lib/api';
 import { useAuth, isStaff } from '../lib/auth';
 import type { ProjectDetail as PD, Transaction, User, Item, MoneyAccount } from '../lib/types';
 import { money, pct, date, num, today } from '../lib/format';
@@ -133,6 +133,24 @@ export default function ProjectDetail() {
   const [users, setUsers] = useState<User[]>([]);
 
   const load = useCallback(() => api<PD>(`/projects/${id}`).then(setP).catch(e => setError(e.message)), [id]);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const uploadPhoto = async (file?: File) => {
+    if (!file) return;
+    setPhotoError(null);
+    try {
+      const form = new FormData();
+      form.append('image', await shrinkImage(file), 'photo.jpg');
+      await api(`/projects/${id}/image`, { form });
+      await load();
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : 'Could not upload the picture');
+    }
+  };
+  const removePhoto = async () => {
+    setPhotoError(null);
+    try { await api(`/projects/${id}/image`, { method: 'DELETE' }); await load(); }
+    catch (e) { setPhotoError(e instanceof Error ? e.message : 'Could not remove the picture'); }
+  };
   const loadTx = useCallback(() => api<Transaction[]>(`/projects/${id}/transactions`).then(setTxs), [id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (tab === 'transactions' && !txs) loadTx(); }, [tab, txs, loadTx]);
@@ -158,21 +176,34 @@ export default function ProjectDetail() {
         subtitle={<span className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {p.location && <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{p.location}</span>}
           <span className="capitalize">{p.type}</span>
-          <span className="inline-flex items-center gap-1"><Users className="h-3.5 w-3.5" />{p.shareholder_count} shareholder{p.shareholder_count === 1 ? '' : 's'}</span>
+          {p.shareholder_count != null && <span className="inline-flex items-center gap-1"><Users className="h-3.5 w-3.5" />{p.shareholder_count} shareholder{p.shareholder_count === 1 ? '' : 's'}</span>}
           <span>Investment {money(p.total_investment)}</span>
           {mine && <span className="font-medium text-brand-700">Your share: {pct(pnl.share_percent)}</span>}
         </span>}
         actions={isAdmin && <>
+          <label className="btn-secondary cursor-pointer">
+            <ImagePlus className="h-4 w-4" />{p.image_url ? 'Change photo' : 'Add photo'}
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={e => { uploadPhoto(e.target.files?.[0]); e.target.value = ''; }} />
+          </label>
           <button className="btn-secondary" onClick={() => setModal('edit')}><Pencil className="h-4 w-4" />Edit</button>
           <ConfirmButton message={`Delete "${p.name}" and everything in it?`} onConfirm={async () => { await api(`/projects/${p.id}`, { method: 'DELETE' }); navigate('/projects'); }}><Trash2 className="h-4 w-4" />Delete</ConfirmButton>
         </>} />
+
+      <ErrorBanner message={photoError} />
+      {p.image_url && (
+        <div className="group relative mb-5 overflow-hidden rounded-xl">
+          <img src={imageUrl(p.image_url)!} alt={p.name} className="h-56 w-full object-cover sm:h-72" />
+          {isAdmin && <button className="btn-secondary absolute right-3 top-3 opacity-0 transition focus:opacity-100 group-hover:opacity-100" onClick={removePhoto}><Trash2 className="h-4 w-4" />Remove photo</button>}
+        </div>
+      )}
 
       <Tabs value={tab} onChange={setTab} tabs={[
         { key: 'overview', label: 'Overview' },
         { key: 'units', label: 'Units', count: p.items.length },
         { key: 'transactions', label: 'Transactions' },
         { key: 'documents', label: 'Documents', count: p.documents.length },
-        { key: 'shareholders', label: 'Shareholders', count: p.shareholders.length },
+        // Shareholders see only their own holding here; the server sends them nothing about anyone else.
+        p.allocated_percent != null ? { key: 'shareholders', label: 'Shareholders', count: p.shareholders.length } : { key: 'shareholders', label: 'My share' },
         { key: 'feedback', label: 'Feedback' },
       ]} />
 
@@ -262,7 +293,7 @@ export default function ProjectDetail() {
 
       {tab === 'shareholders' && (
         <div className="grid items-start gap-3 lg:grid-cols-3">
-          <Card className="lg:col-span-2" padded={false} title={`Shareholders · ${num(p.allocated_percent, 2)}% allocated`}
+          <Card className="lg:col-span-2" padded={false} title={p.allocated_percent != null ? `Shareholders · ${num(p.allocated_percent, 2)}% allocated` : 'My share'}
             actions={isAdmin && <button className="btn-primary" onClick={() => setModal('share')}><Plus className="h-4 w-4" />Add / update share</button>}>
             {p.shareholders.length === 0 ? <Empty title="No shareholders yet" hint="Assign users a percentage share to give them access to this project." /> : (
               <div className="tbl-scroll" style={tblOffset(238)}><table className="tbl tbl-dense">
@@ -318,7 +349,7 @@ export default function ProjectDetail() {
         <FormModal title="Assign share" onClose={() => setModal(null)} submitLabel="Save share" initial={{ effective_from: today() }}
           fields={[
             { name: 'user_id', label: 'Shareholder', type: 'select', required: true, options: users.map(u => ({ value: u.id, label: `${u.name} (${u.email})` })) },
-            { name: 'share_percent', label: 'Share %', type: 'number', required: true, hint: `${num(100 - p.allocated_percent, 2)}% currently unallocated (existing share for this user is replaced)` },
+            { name: 'share_percent', label: 'Share %', type: 'number', required: true, hint: `${num(100 - (p.allocated_percent ?? 0), 2)}% currently unallocated (existing share for this user is replaced)` },
             { name: 'invested_amount', label: 'Invested amount ({cur})', type: 'number' },
             { name: 'effective_from', label: 'Effective from', type: 'date', required: true, hint: 'Profit before this date stays with the previous share' },
           ]}

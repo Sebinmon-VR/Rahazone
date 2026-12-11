@@ -18,7 +18,7 @@ export default function Users() {
     { name: 'name', label: 'Full name', required: true },
     { name: 'email', label: 'Email', type: 'email', required: true },
     { name: 'phone', label: 'Phone', type: 'tel' },
-    { name: 'role', label: 'Role', type: 'select', required: true, options: [{ value: 'user', label: 'Shareholder (user)' }, { value: 'accountant', label: 'Accountant' }, { value: 'admin', label: 'Administrator' }],
+    { name: 'role', label: 'Role', type: 'select', required: true, options: [{ value: 'user', label: 'Shareholder (user)' }, { value: 'accountant', label: 'Accountant' }, { value: 'admin', label: 'Administrator' }, { value: 'tenant', label: 'Tenant (app only)' }],
       hint: 'Accountants see every project, record income, expenses and profit payments, and keep the books in Accounts' },
     { name: 'password', label: edit ? 'New password' : 'Password', type: 'password', required: !edit, hint: edit ? 'Leave blank to keep the current password' : 'Share this with the user; they can change it later' },
   ];

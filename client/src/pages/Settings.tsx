@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Loader2 } from 'lucide-react';
-import { api } from '../lib/api';
+import { ImagePlus, Loader2, Trash2 } from 'lucide-react';
+import { api, shrinkImage } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { CURRENCIES, money } from '../lib/format';
 import { Badge, Card, ErrorBanner, Field, PageHeader } from '../components/ui';
@@ -20,6 +20,7 @@ export default function Settings() {
         <p className="mt-3 text-xs text-ink-3">Contact the administrator to update your details.</p>
       </Card>
       {user?.role === 'admin' && <WorkspaceSettings />}
+      {user?.role === 'admin' && <AppAppearance />}
       <ChangePassword />
     </div>
   );
@@ -65,6 +66,58 @@ function WorkspaceSettings() {
           {busy && <Loader2 className="h-4 w-4 animate-spin" />}Save currency
         </button>
       </form>
+    </Card>
+  );
+}
+
+/** The picture at the top of the phone app: behind the sign-in screen and the home screen. */
+function AppAppearance() {
+  const { settings } = useAuth();
+  const [cover, setCover] = useState<string | null>(settings.cover_url ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const upload = async (file?: File) => {
+    if (!file) return;
+    setError(null); setBusy(true);
+    try {
+      const form = new FormData();
+      form.append('image', await shrinkImage(file, 1800), 'cover.jpg');
+      setCover((await api<{ cover_url: string }>('/branding/cover', { form })).cover_url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not upload the picture');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    setError(null); setBusy(true);
+    try { await api('/branding/cover', { method: 'DELETE' }); setCover(null); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not remove the picture'); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Card title="App appearance">
+      <div className="space-y-4">
+        <Field label="Picture at the top of the app"
+          hint="Shown at the top of the sign-in screen and the home screen in the phone app. A wide photograph of a building works best. Anyone who opens the app can see it, so do not use a private picture.">
+          {cover ? (
+            <img src={cover} alt="Top of the app" className="h-40 w-full rounded-lg object-cover" />
+          ) : (
+            <div className="grid h-40 w-full place-items-center rounded-lg border border-dashed border-line text-sm text-ink-3">No picture yet: the app shows its own blue header</div>
+          )}
+        </Field>
+        <ErrorBanner message={error} />
+        <div className="flex flex-wrap gap-2">
+          <label className={`btn-primary cursor-pointer ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}{cover ? 'Change picture' : 'Add picture'}
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={busy} onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
+          </label>
+          {cover && <button type="button" className="btn-secondary" disabled={busy} onClick={remove}><Trash2 className="h-4 w-4" />Remove</button>}
+        </div>
+        <p className="text-xs text-ink-3">To add a photograph of a building or a single unit, open that project or unit and use “Add photo” at the top.</p>
+      </div>
     </Card>
   );
 }

@@ -7,7 +7,7 @@ export default function FeedbackPage() {
   const isAdmin = user?.role === 'admin';
   return (
     <div>
-      <PageHeader title="Feedback" subtitle={isAdmin ? 'Everything shareholders have posted across projects and units. Reply inline.' : 'Feedback on the projects you hold. Post new feedback from a project or unit page.'} />
+      <PageHeader title="Feedback" subtitle={isAdmin ? 'Everything shareholders have posted across projects and units. Reply inline.' : 'Your feedback and the replies from the administrator. Post new feedback from a project or unit page.'} />
       <FeedbackThread showContext />
     </div>
   );

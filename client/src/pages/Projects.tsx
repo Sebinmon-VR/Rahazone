@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, MapPin } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, imageUrl } from '../lib/api';
 import { useAuth, isStaff } from '../lib/auth';
 import type { Project } from '../lib/types';
 import { money, pct } from '../lib/format';
@@ -42,7 +42,8 @@ export default function Projects() {
             const net = isAdmin ? p.net : (p.my_net ?? 0);
             const occ = p.item_count ? Math.round((p.rented_count / p.item_count) * 100) : 0;
             return (
-              <Link key={p.id} to={`/projects/${p.id}`} className="card p-5 transition hover:border-brand-500/40 hover:shadow-md">
+              <Link key={p.id} to={`/projects/${p.id}`} className="card overflow-hidden p-5 transition hover:border-brand-500/40 hover:shadow-md">
+                {p.image_url && <img src={imageUrl(p.image_url)!} alt="" loading="lazy" className="-mx-5 -mt-5 mb-4 h-36 w-[calc(100%+2.5rem)] max-w-none object-cover" />}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <h3 className="truncate text-base font-semibold">{p.name}</h3>

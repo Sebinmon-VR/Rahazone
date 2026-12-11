@@ -3,7 +3,7 @@ import multer from 'multer';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { q } from '../db.js';
-import { requireAuth, requireAdmin, canAccessProject, itemProjectId, contractProjectId } from '../auth.js';
+import { requireAuth, requireAdmin, canAccessProject, tenantHas, itemProjectId, contractProjectId } from '../auth.js';
 import { deleteDocument } from '../cascade.js';
 import { saveFile, openFile } from '../storage.js';
 
@@ -77,7 +77,10 @@ r.post('/', requireAdmin, (req, res, next) => {
 r.get('/:id/download', async (req, res) => {
   const doc = await q.get('SELECT * FROM rz_documents WHERE id = ?', Number(req.params.id));
   if (!doc) return res.status(404).json({ error: 'Document not found' });
-  if (!await canAccessProject(req.user, doc.project_id)) return res.status(403).json({ error: 'No access to this document' });
+  // Shareholders reach a project's documents; a tenant reaches only the papers of their own tenancy.
+  const allowed = await canAccessProject(req.user, doc.project_id)
+    || (doc.contract_id && await tenantHas(req.user, { contractId: doc.contract_id }));
+  if (!allowed) return res.status(403).json({ error: 'No access to this document' });
   const stream = await openFile(doc.file_name);
   if (!stream) return res.status(404).json({ error: 'File missing in storage' });
   const inline = req.query.inline === '1' && (doc.mime_type === 'application/pdf' || doc.mime_type?.startsWith('image/'));

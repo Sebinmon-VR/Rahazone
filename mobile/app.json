@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Rahazone",
+    "slug": "rahazone",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "rahazone",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.rahazone.shareholders",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.rahazone.shareholders",
+      "adaptiveIcon": {
+        "backgroundColor": "#0E1726",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0E1726",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 96
+        }
+      ],
+      "expo-secure-store",
+      "expo-sharing",
+      "expo-web-browser"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "apiUrl": "https://rahazone-b0h6ddhscygnddaj.westus3-01.azurewebsites.net"
+    }
+  }
+}

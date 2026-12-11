@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Pencil, Trash2, Phone, Mail, IdCard, MapPin, Building2 } from 'lucide-react';
-import { api } from '../lib/api';
+import { ArrowLeft, Plus, Pencil, Trash2, Phone, Mail, IdCard, MapPin, Building2, KeyRound, ImagePlus } from 'lucide-react';
+import { api, imageUrl, shrinkImage } from '../lib/api';
 import { useAuth, isStaff } from '../lib/auth';
 import type { ItemDetail as ID, Contract } from '../lib/types';
-import { money, date, num, daysUntil } from '../lib/format';
+import { money, date, num, daysUntil, today } from '../lib/format';
 import { Badge, Card, ConfirmButton, Empty, FormModal, KpiStrip, PageHeader, Spinner, Tabs, ErrorBanner, type FieldDef } from '../components/ui';
 import { DocumentList } from '../components/Documents';
 import FeedbackThread from '../components/FeedbackThread';
@@ -45,6 +45,26 @@ export default function ItemDetail() {
   const load = useCallback(() => api<ID>(`/items/${id}`).then(setIt).catch(e => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
 
+  // The unit's photograph: the tenant sees it at the top of their home screen in the app.
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const uploadPhoto = async (file?: File) => {
+    if (!file) return;
+    setPhotoError(null);
+    try {
+      const form = new FormData();
+      form.append('image', await shrinkImage(file), 'photo.jpg');
+      await api(`/items/${id}/image`, { form });
+      await load();
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : 'Could not upload the picture');
+    }
+  };
+  const removePhoto = async () => {
+    setPhotoError(null);
+    try { await api(`/items/${id}/image`, { method: 'DELETE' }); await load(); }
+    catch (e) { setPhotoError(e instanceof Error ? e.message : 'Could not remove the picture'); }
+  };
+
   if (error) return <ErrorBanner message={error} />;
   if (!it) return <Spinner />;
   const active = it.contracts.find(c => c.status === 'active') || null;
@@ -64,9 +84,21 @@ export default function ItemDetail() {
           <span>Expected rent {money(it.expected_rent)}/mo</span>
         </span>}
         actions={isAdmin && <>
+          <label className="btn-secondary cursor-pointer" title="Shown to the tenant at the top of their home screen in the app">
+            <ImagePlus className="h-4 w-4" />{it.image_url ? 'Change photo' : 'Add photo'}
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={e => { uploadPhoto(e.target.files?.[0]); e.target.value = ''; }} />
+          </label>
           <button className="btn-secondary" onClick={() => setModal('edit')}><Pencil className="h-4 w-4" />Edit unit</button>
           <ConfirmButton message={`Delete "${it.name}" and its contracts, documents and feedback?`} onConfirm={async () => { await api(`/items/${it.id}`, { method: 'DELETE' }); navigate(`/projects/${it.project_id}`); }}><Trash2 className="h-4 w-4" />Delete</ConfirmButton>
         </>} />
+
+      <ErrorBanner message={photoError} />
+      {it.image_url && (
+        <div className="group relative mb-5 overflow-hidden rounded-xl">
+          <img src={imageUrl(it.image_url)!} alt={it.name} className="h-56 w-full object-cover sm:h-72" />
+          {isAdmin && <button className="btn-secondary absolute right-3 top-3 opacity-0 transition focus:opacity-100 group-hover:opacity-100" onClick={removePhoto}><Trash2 className="h-4 w-4" />Remove photo</button>}
+        </div>
+      )}
 
       <div className="mb-3">
         <KpiStrip items={[
@@ -128,8 +160,16 @@ export default function ItemDetail() {
   );
 }
 
+const loginFields: FieldDef[] = [
+  { name: 'email', label: 'Email the tenant signs in with', type: 'email', required: true, span: 2 },
+  { name: 'password', label: 'Password', type: 'password', span: 2, hint: 'At least 6 characters. Leave empty to keep the current one.' },
+  { name: 'dues_from', label: 'Count rent dues from', type: 'date', hint: 'Rent before this date is taken as settled.' },
+  { name: 'opening_due', label: 'Already owed on that date ({cur})', type: 'number' },
+];
+
 function ContractCard({ c, isAdmin, onEdit, onChange }: { c: Contract; isAdmin: boolean; onEdit: () => void; onChange: () => void }) {
   const left = daysUntil(c.end_date);
+  const [login, setLogin] = useState(false);
   return (
     <Card padded={false}>
       <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 border-b border-line">
@@ -138,6 +178,7 @@ function ContractCard({ c, isAdmin, onEdit, onChange }: { c: Contract; isAdmin: 
           {c.business_name && <div className="text-sm text-ink-2 flex items-center gap-1 mt-0.5"><Building2 className="h-3.5 w-3.5" />{c.business_name}</div>}
         </div>
         {isAdmin && <div className="flex gap-2">
+          <button className="btn-secondary" onClick={() => setLogin(true)}><KeyRound className="h-4 w-4" />{c.tenant_login ? 'App login' : 'Create app login'}</button>
           <button className="btn-secondary" onClick={onEdit}><Pencil className="h-4 w-4" />Edit</button>
           {c.status === 'active' && <ConfirmButton className="btn-secondary" message="Mark this contract as terminated? The unit will become vacant."
             onConfirm={async () => { await api(`/contracts/${c.id}`, { method: 'PUT', body: { status: 'terminated' } }); onChange(); }}>End contract</ConfirmButton>}
@@ -152,6 +193,7 @@ function ContractCard({ c, isAdmin, onEdit, onChange }: { c: Contract; isAdmin: 
             <Info icon={Mail} label="Email" value={c.tenant_email} />
             <Info icon={IdCard} label="ID / licence" value={c.tenant_id_number} />
             <Info icon={MapPin} label="Address" value={c.tenant_address} />
+            {isAdmin && <Info icon={KeyRound} label="App login" value={c.tenant_login ? `${c.tenant_login}${c.dues_from ? ` (dues from ${date(c.dues_from)})` : ''}` : null} />}
           </dl>
         </div>
         <div>
@@ -171,6 +213,11 @@ function ContractCard({ c, isAdmin, onEdit, onChange }: { c: Contract; isAdmin: 
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-3">Contract documents</h4>
         <DocumentList docs={c.documents || []} scope={{ contract_id: c.id }} onChange={onChange} compact />
       </div>
+      {login && (
+        <FormModal title="Tenant app login" fields={loginFields} submitLabel="Save login" onClose={() => setLogin(false)}
+          initial={{ email: c.tenant_login || c.tenant_email || '', dues_from: c.dues_from || `${today().slice(0, 7)}-01`, opening_due: c.opening_due ?? 0 }}
+          onSubmit={async v => { await api(`/contracts/${c.id}/login`, { method: 'PUT', body: v }); setLogin(false); onChange(); }} />
+      )}
     </Card>
   );
 }

@@ -1,4 +1,5 @@
 import { q } from './db.js';
+import { cached } from './cache.js';
 
 /**
  * Profit & loss.
@@ -26,20 +27,47 @@ const PNL_SOURCE = `
   WHERE a.type IN ('income','expense') AND l.project_id IS NOT NULL`;
 
 /** P&L entries matching a WHERE clause (on project_id / [date]), aggregated by month, type and category. */
-async function monthlyRows(where, params) {
-  return q.all(
+function monthlyRows(where, params) {
+  return cached(`pnl-rows:${where}:${JSON.stringify(params)}`, () => q.all(
     `SELECT LEFT([date],7) AS month, type, category, COALESCE(SUM(amount),0) AS amount
      FROM (${PNL_SOURCE}) src WHERE ${where} AND affects_pnl = 1
-     GROUP BY LEFT([date],7), type, category ORDER BY LEFT([date],7)`, ...params);
+     GROUP BY LEFT([date],7), type, category ORDER BY LEFT([date],7)`, ...params));
+}
+
+/**
+ * Every current share and every share change, read once and kept in memory. Both tables are tiny,
+ * and reading them whole replaces two queries per shareholder per project.
+ */
+function shareTables() {
+  return cached('share-tables', async () => {
+    const [shares, changes] = await Promise.all([
+      q.all('SELECT project_id, user_id, share_percent FROM rz_project_shares'),
+      q.all('SELECT project_id, user_id, share_percent, effective_from FROM rz_share_history ORDER BY effective_from, id'),
+    ]);
+    const current = new Map(shares.map(s => [`${s.project_id}:${s.user_id}`, s.share_percent]));
+    const history = new Map();
+    for (const h of changes) {
+      const key = `${h.project_id}:${h.user_id}`;
+      if (!history.has(key)) history.set(key, []);
+      history.get(key).push(h);
+    }
+    return { shares, current, history };
+  });
+}
+
+/** Number of shareholders in a project and the total percentage allocated to them. */
+export async function shareTotals(projectId) {
+  const { shares } = await shareTables();
+  const held = shares.filter(s => s.project_id === projectId);
+  return { c: held.length, allocated: held.reduce((a, s) => a + s.share_percent, 0) };
 }
 
 /** Share a user holds in a project: `current` (percent) and `at(month)` (fraction in force that month). */
 export async function shareWeights(projectId, userId) {
-  const [current, history] = await Promise.all([
-    q.get('SELECT share_percent FROM rz_project_shares WHERE project_id = ? AND user_id = ?', projectId, userId),
-    q.all('SELECT share_percent, effective_from FROM rz_share_history WHERE project_id = ? AND user_id = ? ORDER BY effective_from, id', projectId, userId),
-  ]);
-  const currentPct = current?.share_percent || 0;
+  const tables = await shareTables();
+  const key = `${projectId}:${userId}`;
+  const currentPct = tables.current.get(key) || 0;
+  const history = tables.history.get(key) || [];
   if (history.length === 0) return { current: currentPct, at: () => currentPct / 100 };
   const steps = history.map(h => ({ month: h.effective_from.slice(0, 7), pct: h.share_percent }));
   return {
@@ -73,9 +101,9 @@ function summarise(rows, w = () => 1) {
 
 /** Net of non-P&L money in minus out (security deposits received less refunded) for a WHERE clause. */
 export async function depositsHeld(where, params) {
-  const row = await q.get(
+  const row = await cached(`deposits:${where}:${JSON.stringify(params)}`, () => q.get(
     `SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END),0) AS held
-     FROM rz_transactions WHERE ${where} AND affects_pnl = 0`, ...params);
+     FROM rz_transactions WHERE ${where} AND affects_pnl = 0`, ...params));
   return row.held;
 }
 
@@ -120,19 +148,18 @@ export async function projectPnl(projectId, { from, to, userId } = {}) {
  * [{ project_id, user_id, share_percent (current), earned }].
  */
 export async function earnedByUser(projectId) {
-  const filter = projectId ? 'WHERE project_id = ?' : '';
-  const pairs = await q.all(
-    `SELECT DISTINCT project_id, user_id FROM (
-       SELECT project_id, user_id FROM rz_project_shares
-       UNION SELECT project_id, user_id FROM rz_share_history) x ${filter}`, ...(projectId ? [projectId] : []));
-  const rowsByProject = new Map();
-  const out = [];
-  for (const { project_id, user_id } of pairs) {
-    if (!rowsByProject.has(project_id)) rowsByProject.set(project_id, await monthlyRows('project_id = ?', [project_id]));
+  const tables = await shareTables();
+  // Everyone who holds or has held a share, as [project, user] pairs.
+  const pairs = [...new Set([...tables.current.keys(), ...tables.history.keys()])]
+    .map(key => key.split(':').map(Number))
+    .filter(([pid]) => !projectId || pid === projectId);
+  const projectIds = [...new Set(pairs.map(([pid]) => pid))];
+  const rows = await Promise.all(projectIds.map(pid => monthlyRows('project_id = ?', [pid])));
+  const rowsByProject = new Map(projectIds.map((pid, i) => [pid, rows[i]]));
+  return Promise.all(pairs.map(async ([project_id, user_id]) => {
     const w = await shareWeights(project_id, user_id);
-    out.push({ project_id, user_id, share_percent: w.current, earned: summarise(rowsByProject.get(project_id), w.at).net });
-  }
-  return out;
+    return { project_id, user_id, share_percent: w.current, earned: summarise(rowsByProject.get(project_id), w.at).net };
+  }));
 }
 
 /** Records a share change so profit before `effectiveFrom` keeps the previous share. Runs inside a transaction `t`. */

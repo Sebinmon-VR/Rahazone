@@ -17,14 +17,27 @@ import feedbackRoutes from './routes/feedback.js';
 import settingsRoutes from './routes/settings.js';
 import distributionRoutes from './routes/distributions.js';
 import accountRoutes from './routes/accounts.js';
+import tenantRoutes, { payReturn, razorpayWebhook } from './routes/tenant.js';
+import brandingRoutes from './routes/branding.js';
+import tenancyRoutes from './routes/tenancies.js';
 import { ensureAccounts } from './ledger.js';
+import { clearCache } from './cache.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT || 4000;
 
 app.use(cors());
+// The payment webhook is verified against its exact bytes, so it is read before JSON parsing.
+app.post('/api/webhooks/razorpay', express.raw({ type: '*/*', limit: '1mb' }), razorpayWebhook);
 app.use(express.json({ limit: '2mb' }));
+
+// Cached query results (see cache.js) are dropped whenever something is changed, so the next
+// read is fresh. Signing in changes nothing, so it leaves the cache alone.
+app.use('/api', (req, res, next) => {
+  if (req.method !== 'GET' && req.path !== '/auth/login') res.on('finish', clearCache);
+  next();
+});
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 app.use('/api/auth', authRoutes);
@@ -35,8 +48,12 @@ app.use('/api/contracts', contractRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/branding', brandingRoutes);
 app.use('/api/distributions', distributionRoutes);
 app.use('/api/accounts', accountRoutes);
+app.use('/api/tenant', tenantRoutes);
+app.use('/api/tenancies', tenancyRoutes);
+app.get('/api/pay/return', payReturn);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
 // Serve the built client in production (client/dist)

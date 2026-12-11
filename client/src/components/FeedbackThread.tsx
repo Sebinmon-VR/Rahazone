@@ -69,7 +69,7 @@ export default function FeedbackThread({ projectId, itemId, showContext }: Props
         </form>
       )}
 
-      {list.length === 0 ? <Empty title="No feedback yet" hint="Feedback posted here is visible to the admin and to all shareholders of this project." /> : (
+      {list.length === 0 ? <Empty title="No feedback yet" hint={isAdmin ? 'Notes you post here are shown to the shareholders of this project.' : 'Only you and the administrator can see what you post here.'} /> : (
         <ul className="space-y-3">
           {list.map(f => (
             <li key={f.id} className="card p-4">

@@ -25,7 +25,9 @@ function buildConfig() {
     port: Number(DB_PORT) || 1433,
     database: DB_NAME,
     options: { encrypt: true, trustServerCertificate: process.env.DB_TRUST_CERT === '1' },
-    pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
+    // Opening a connection takes several slow round trips, so idle ones are kept for 10 minutes
+    // rather than 30 seconds. They are still released in time for a serverless database to pause.
+    pool: { max: 10, min: 0, idleTimeoutMillis: 10 * 60_000 },
     connectionTimeout: 60000,
     requestTimeout: 60000,
   };
@@ -36,8 +38,11 @@ function buildConfig() {
 
 let pool = null;
 
-/** Connects (retrying while a serverless Azure SQL database resumes) and ensures the schema exists. */
-export async function initDb() {
+/**
+ * Connects (retrying while a serverless Azure SQL database resumes) and ensures the schema exists.
+ * One-off data scripts pass `{ schema: false }` to connect without touching the table definitions.
+ */
+export async function initDb({ schema = true } = {}) {
   if (pool) return pool;
   const cfg = buildConfig();
   const attempts = 6;
@@ -52,7 +57,7 @@ export async function initDb() {
       await new Promise(r => setTimeout(r, 10000));
     }
   }
-  await pool.request().batch(SCHEMA);
+  if (schema) await pool.request().batch(SCHEMA);
   return pool;
 }
 
@@ -124,7 +129,7 @@ CREATE TABLE rz_users (
   name NVARCHAR(200) NOT NULL,
   email NVARCHAR(320) NOT NULL UNIQUE,
   password_hash NVARCHAR(200) NOT NULL,
-  role NVARCHAR(10) NOT NULL CONSTRAINT ck_rz_users_role CHECK (role IN ('admin','user','accountant')),
+  role NVARCHAR(10) NOT NULL CONSTRAINT ck_rz_users_role CHECK (role IN ('admin','user','accountant','tenant')),
   phone NVARCHAR(50) NULL,
   created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
 );
@@ -135,6 +140,14 @@ BEGIN
   DECLARE @ck SYSNAME = (SELECT TOP 1 name FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('rz_users') AND definition LIKE '%role%' AND definition NOT LIKE '%accountant%');
   EXEC('ALTER TABLE rz_users DROP CONSTRAINT [' + @ck + ']');
   EXEC('ALTER TABLE rz_users ADD CONSTRAINT ck_rz_users_role CHECK (role IN (''admin'',''user'',''accountant''))');
+END
+
+-- Tenants sign in to see their rent and pay it: a fourth role.
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('rz_users') AND definition LIKE '%role%' AND definition NOT LIKE '%tenant%')
+BEGIN
+  DECLARE @ck2 SYSNAME = (SELECT TOP 1 name FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('rz_users') AND definition LIKE '%role%' AND definition NOT LIKE '%tenant%');
+  EXEC('ALTER TABLE rz_users DROP CONSTRAINT [' + @ck2 + ']');
+  EXEC('ALTER TABLE rz_users ADD CONSTRAINT ck_rz_users_role CHECK (role IN (''admin'',''user'',''accountant'',''tenant''))');
 END
 
 IF OBJECT_ID('rz_projects','U') IS NULL
@@ -285,6 +298,38 @@ IF COL_LENGTH('rz_transactions', 'account_id') IS NULL
   ALTER TABLE rz_transactions ADD account_id INT NULL REFERENCES rz_accounts(id);
 IF COL_LENGTH('rz_distributions', 'account_id') IS NULL
   ALTER TABLE rz_distributions ADD account_id INT NULL REFERENCES rz_accounts(id);
+
+-- A tenant's login is attached to their tenancy. Rent dues are counted from dues_from, with
+-- anything owed before that date carried as opening_due (see rent.js).
+IF COL_LENGTH('rz_contracts', 'tenant_user_id') IS NULL
+  ALTER TABLE rz_contracts ADD tenant_user_id INT NULL CONSTRAINT fk_rz_contracts_tenant REFERENCES rz_users(id) ON DELETE SET NULL;
+IF COL_LENGTH('rz_contracts', 'dues_from') IS NULL
+  ALTER TABLE rz_contracts ADD dues_from NVARCHAR(10) NULL;
+IF COL_LENGTH('rz_contracts', 'opening_due') IS NULL
+  ALTER TABLE rz_contracts ADD opening_due DECIMAL(18,2) NOT NULL CONSTRAINT df_rz_contracts_opening_due DEFAULT 0;
+
+-- One row per attempt to pay rent online. A paid row points at the receipt it produced.
+IF OBJECT_ID('rz_rent_payments','U') IS NULL
+CREATE TABLE rz_rent_payments (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  contract_id INT NOT NULL REFERENCES rz_contracts(id) ON DELETE CASCADE,
+  user_id INT NULL,
+  amount DECIMAL(18,2) NOT NULL,
+  status NVARCHAR(20) NOT NULL DEFAULT 'created',
+  link_id NVARCHAR(60) NULL,
+  link_url NVARCHAR(300) NULL,
+  gateway_payment_id NVARCHAR(60) NULL,
+  transaction_id INT NULL,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+  paid_at DATETIME2 NULL
+);
+
+-- Photograph of the property, shown on the project on the website and in the app.
+IF COL_LENGTH('rz_projects', 'image_file') IS NULL
+  ALTER TABLE rz_projects ADD image_file NVARCHAR(255) NULL;
+-- Photograph of a single unit: the tenant sees it at the top of their home screen.
+IF COL_LENGTH('rz_items', 'image_file') IS NULL
+  ALTER TABLE rz_items ADD image_file NVARCHAR(255) NULL;
 
 IF OBJECT_ID('rz_documents','U') IS NULL
 CREATE TABLE rz_documents (

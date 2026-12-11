@@ -36,6 +36,9 @@ export default function Login() {
           <ErrorBanner message={error} />
           <button className="btn-primary w-full" disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}Sign in</button>
         </form>
+        <p className="mt-6 text-center text-xs text-ink-2">
+          Developed by Hamdaz Technologies · <a className="font-medium hover:underline" href="https://hamdaz.com" target="_blank" rel="noreferrer">hamdaz.com</a>
+        </p>
       </div>
     </div>
   );

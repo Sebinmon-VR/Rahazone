@@ -1,7 +1,11 @@
 /** admin: everything. accountant: all projects, bookkeeping and the accounts module. user: a shareholder. */
-export type Role = 'admin' | 'user' | 'accountant';
+export type Role = 'admin' | 'user' | 'accountant' | 'tenant';
 
-export interface Settings { currency: string }
+export interface Settings {
+  currency: string;
+  /** Picture at the top of the phone app's sign-in screen, if one has been added */
+  cover_url?: string | null;
+}
 
 export interface User { id: number; name: string; email: string; role: Role; phone?: string | null; created_at?: string; project_count?: number }
 
@@ -9,13 +13,18 @@ export interface Project {
   id: number; name: string; location?: string | null; description?: string | null; type: string;
   total_investment: number; status: string; created_at: string;
   item_count: number; rented_count: number; income: number; expense: number; net: number;
-  shareholder_count: number; allocated_percent: number;
+  /** Sent to admins and accountants only: shareholders are told nothing about other holders */
+  shareholder_count?: number; allocated_percent?: number;
+  /** Photograph of the property, if one has been added */
+  image_url?: string | null;
   share_percent?: number; invested_amount?: number; my_net?: number;
 }
 
 export interface Item {
   id: number; project_id: number; name: string; type: string; floor?: string | null; area_sqft?: number | null;
   expected_rent: number; status: 'vacant' | 'rented' | 'maintenance'; notes?: string | null; created_at: string;
+  /** Photograph of the unit, if one has been added */
+  image_url?: string | null;
   contract_id?: number | null; tenant_name?: string | null; business_name?: string | null; monthly_rent?: number | null; contract_end?: string | null;
 }
 
@@ -25,6 +34,8 @@ export interface Contract {
   start_date: string; end_date: string; monthly_rent: number; deposit: number; payment_day: number;
   status: 'active' | 'expired' | 'terminated'; notes?: string | null; created_at: string;
   documents?: Doc[]; item_name?: string; project_id?: number; project_name?: string;
+  /** App login attached to this tenancy (admins only), and where its rent dues start */
+  tenant_user_id?: number | null; tenant_login?: string | null; dues_from?: string | null; opening_due?: number;
 }
 
 export interface Doc {
