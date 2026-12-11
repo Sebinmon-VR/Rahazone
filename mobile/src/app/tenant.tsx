@@ -27,7 +27,7 @@ export default function TenantHomeScreen() {
   const firstName = (user?.name ?? '').trim().split(/\s+/)[0] || 'Home';
   const account = (
     <Pressable onPress={() => router.push('/account')} hitSlop={8} accessibilityRole="button" accessibilityLabel="Profile">
-      <Avatar name={user?.name ?? ''} />
+      <Avatar name={user?.name ?? ''} size={50} />
     </Pressable>
   );
   const frame = { tab: true, overline: greeting, title: firstName, right: account };

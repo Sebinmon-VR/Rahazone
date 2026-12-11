@@ -23,7 +23,7 @@ export default function Overview() {
 
   const account = (
     <Pressable onPress={() => router.push('/account')} hitSlop={8} accessibilityRole="button" accessibilityLabel="Profile">
-      <Avatar name={user?.name ?? ''} />
+      <Avatar name={user?.name ?? ''} size={50} />
     </Pressable>
   );
 
